@@ -1,10 +1,13 @@
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show Brightness, ChangeNotifier, ThemeMode, debugPrint;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/schedule_model.dart';
+import 'time_engine.dart';
 import 'widget_service.dart';
+
+export 'time_engine.dart';
 
 class CurrentPeriodStatus {
   final String subjectName;
@@ -55,6 +58,8 @@ class ScheduleService extends ChangeNotifier {
       'https://raw.githubusercontent.com/WE-BORED-afk/tarang69/main/data/schedule.json';
   static const String cacheKey = 'tarang69_schedule_cache';
   static const String planKey = 'tarang69_selected_plan';
+  static const String planDateKey = 'tarang69_plan_date';
+  static const String themeKey = 'tarang69_theme';
 
   final DateTime Function() _clock;
   final http.Client? _httpClient;
@@ -66,17 +71,71 @@ class ScheduleService extends ChangeNotifier {
   FullScheduleData? scheduleData;
   String? _rawScheduleJson;
   String selectedPlanId = 'plan1';
+  String? _lastActiveDateStr;
+
+  ThemeMode themeMode = ThemeMode.system;
 
   int? simulatedHour;
   int? simulatedMinute;
   String? simulatedLabel;
+  String? simulatedDayKey;
 
-  void setSimulatedTime(int? hour, int? minute, [String? label]) {
+  DateTime get now => _clock();
+
+  static String formatLocalDate(DateTime d) => TimeEngine.formatLocalDate(d);
+
+  static (int, int)? parsePeriodRange(String? period) =>
+      TimeEngine.parsePeriodRange(period);
+
+  void setSimulatedTime(
+    int? hour,
+    int? minute, [
+    String? label,
+    String? dayKey,
+  ]) {
     simulatedHour = hour;
     simulatedMinute = minute;
     simulatedLabel = label;
+    simulatedDayKey = hour != null ? dayKey : null;
     updateWidget();
     notifyListeners();
+  }
+
+  Future<void> loadThemePreference() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(themeKey);
+      final resolved = _parseThemeMode(saved);
+      if (resolved != themeMode) {
+        themeMode = resolved;
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('Error loading theme preference: $e');
+    }
+  }
+
+  Future<void> toggleTheme(Brightness effectiveBrightness) async {
+    final nextMode = effectiveBrightness == Brightness.dark
+        ? ThemeMode.light
+        : ThemeMode.dark;
+    themeMode = nextMode;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        themeKey,
+        nextMode == ThemeMode.dark ? 'dark' : 'light',
+      );
+    } catch (e) {
+      debugPrint('Error saving theme preference: $e');
+    }
+  }
+
+  ThemeMode _parseThemeMode(String? saved) {
+    if (saved == 'dark') return ThemeMode.dark;
+    if (saved == 'light') return ThemeMode.light;
+    return ThemeMode.system;
   }
 
   bool isRealWeekend() {
@@ -107,75 +166,75 @@ class ScheduleService extends ChangeNotifier {
   }
 
   String? getActualTodayThaiKey() {
-    final weekday = _clock().weekday;
-    switch (weekday) {
-      case 1:
-        return 'จันทร์';
-      case 2:
-        return 'อังคาร';
-      case 3:
-        return 'พุธ';
-      case 4:
-        return 'พฤหัสบดี';
-      case 5:
-        return 'ศุกร์';
-      default:
-        return null;
+    if (simulatedHour != null && simulatedDayKey != null) {
+      return simulatedDayKey;
     }
+    return TimeEngine.getThaiWeekdayKey(_clock());
   }
 
   String getDefaultViewDayKey() {
     return getActualTodayThaiKey() ?? 'จันทร์';
   }
 
-  static (int, int)? parsePeriodRange(String? period) {
-    final match = RegExp(r'(\d+)(?:\s*-\s*(\d+))?').firstMatch(period ?? '');
-    if (match == null) return null;
-    final start = int.parse(match.group(1)!);
-    final end = int.parse(match.group(2) ?? match.group(1)!);
-    return (start, end);
+  ItemTimeRange getItemTimeRange(PeriodItem item, BellPlan plan) {
+    final detail = TimeEngine.getDetailedTimeRange(item, plan);
+    return ItemTimeRange(
+      start: detail.start,
+      end: detail.end,
+      timeStr: detail.timeStr,
+    );
   }
 
-  ItemTimeRange getItemTimeRange(PeriodItem item, BellPlan plan) {
-    if (item.type == 'break') {
-      final title = item.title ?? '';
-      if (title.contains('20') || title.contains('สาย') || title.contains('เช้า')) {
-        final b1 = plan.periods['break1'];
-        if (b1 != null) {
-          return ItemTimeRange(start: b1.start, end: b1.end, timeStr: b1.timeStr);
-        }
-        return ItemTimeRange(start: 600, end: 620, timeStr: '10.00 - 10.20 น.');
-      } else {
-        final lunch = plan.periods['lunch'];
-        if (lunch != null) {
-          return ItemTimeRange(start: lunch.start, end: lunch.end, timeStr: lunch.timeStr);
-        }
-        return ItemTimeRange(start: 720, end: 770, timeStr: '12.00 - 12.50 น.');
-      }
-    }
+  PeriodRangeDetail getDetailedTimeRange(PeriodItem item, BellPlan plan) {
+    return TimeEngine.getDetailedTimeRange(item, plan);
+  }
 
-    final range = parsePeriodRange(item.period);
-    if (range != null) {
-      final p1Info = plan.periods['${range.$1}'];
-      final p2Info = plan.periods['${range.$2}'];
-      if (p1Info != null && p2Info != null) {
-        final startTime = p1Info.timeStr.split(' - ')[0];
-        final p2Parts = p2Info.timeStr.split(' - ');
-        final endTime = p2Parts.length > 1 ? p2Parts[1] : p2Info.timeStr;
-        return ItemTimeRange(
-          start: p1Info.start,
-          end: p2Info.end,
-          timeStr: '$startTime - $endTime',
-        );
-      }
-    }
+  DayBounds getDayBounds([BellPlan? plan]) {
+    return TimeEngine.getDayBounds(plan ?? resolveActivePlan());
+  }
 
-    // Default fallback to period 1
-    final p1 = plan.periods['1'];
-    return ItemTimeRange(
-      start: p1?.start ?? 500,
-      end: p1?.end ?? 550,
-      timeStr: p1?.timeStr ?? '08.20 - 09.10 น.',
+  WeekDatesInfo getWeekDates([DateTime? date]) {
+    return TimeEngine.getWeekDates(
+      date ?? _clock(),
+      simulatedHour: simulatedHour,
+      simulatedMinute: simulatedMinute,
+      simulatedDayKey: simulatedDayKey,
+    );
+  }
+
+  DayState computeDayState(String selectedDayKey, [DateTime? date]) {
+    final data = scheduleData;
+    final plan = resolveActivePlan(data);
+    if (data == null || plan == null) {
+      return TimeEngine.computeDayState(
+        FullScheduleData(
+          updatedAt: formatLocalDate(_clock()),
+          dayOrder: TimeEngine.defaultDayOrder,
+          schedule: const {},
+          bellPlans: const {},
+        ),
+        BellPlan(
+          id: 'plan1',
+          name: 'แผน 1 (ปกติ)',
+          shortName: 'แผน 1 ปกติ',
+          desc: '',
+          periods: const {},
+        ),
+        selectedDayKey,
+        date ?? _clock(),
+        simulatedHour: simulatedHour,
+        simulatedMinute: simulatedMinute,
+        simulatedDayKey: simulatedDayKey,
+      );
+    }
+    return TimeEngine.computeDayState(
+      data,
+      plan,
+      selectedDayKey,
+      date ?? _clock(),
+      simulatedHour: simulatedHour,
+      simulatedMinute: simulatedMinute,
+      simulatedDayKey: simulatedDayKey,
     );
   }
 
@@ -201,10 +260,27 @@ class ScheduleService extends ChangeNotifier {
   }
 
   Future<FullScheduleData> loadSchedule() async {
+    final todayStr = formatLocalDate(_clock());
+    _lastActiveDateStr = todayStr;
+
     SharedPreferences? prefs;
     try {
       prefs = await SharedPreferences.getInstance();
-      selectedPlanId = prefs.getString(planKey) ?? 'plan1';
+      final savedTheme = prefs.getString(themeKey);
+      themeMode = _parseThemeMode(savedTheme);
+
+      final savedPlan = prefs.getString(planKey);
+      final savedDate = prefs.getString(planDateKey);
+      if (savedDate != null && savedDate != todayStr) {
+        selectedPlanId = 'plan1';
+        await prefs.setString(planKey, 'plan1');
+        await prefs.setString(planDateKey, todayStr);
+      } else {
+        selectedPlanId = savedPlan ?? 'plan1';
+        if (savedDate == null) {
+          await prefs.setString(planDateKey, todayStr);
+        }
+      }
     } catch (e) {
       debugPrint('Error loading SharedPreferences: $e');
     }
@@ -226,7 +302,8 @@ class ScheduleService extends ChangeNotifier {
     FullScheduleData? assetData;
     String? assetRaw;
     try {
-      final assetContent = await rootBundle.loadString('assets/data/schedule.json');
+      final assetContent =
+          await rootBundle.loadString('assets/data/schedule.json');
       assetData = _tryParseValidSchedule(assetContent);
       if (assetData != null) {
         assetRaw = assetContent;
@@ -239,7 +316,8 @@ class ScheduleService extends ChangeNotifier {
     if (cachedData != null && assetData != null) {
       final cachedTime = DateTime.tryParse(cachedData.updatedAt);
       final assetTime = DateTime.tryParse(assetData.updatedAt);
-      if (assetTime != null && (cachedTime == null || assetTime.isAfter(cachedTime))) {
+      if (assetTime != null &&
+          (cachedTime == null || assetTime.isAfter(cachedTime))) {
         scheduleData = assetData;
         _rawScheduleJson = assetRaw;
       } else {
@@ -257,16 +335,26 @@ class ScheduleService extends ChangeNotifier {
     // 4. Fallback dummy
     scheduleData ??= FullScheduleData(
       updatedAt: _clock().toIso8601String(),
-      dayOrder: ['จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์'],
+      dayOrder: TimeEngine.defaultDayOrder,
       schedule: {
-        'จันทร์': DaySchedule(name: 'วันจันทร์', en: 'Monday', colorClass: '', items: []),
-        'อังคาร': DaySchedule(name: 'วันอังคาร', en: 'Tuesday', colorClass: '', items: []),
-        'พุธ': DaySchedule(name: 'วันพุธ', en: 'Wednesday', colorClass: '', items: []),
-        'พฤหัสบดี': DaySchedule(name: 'วันพฤหัสบดี', en: 'Thursday', colorClass: '', items: []),
-        'ศุกร์': DaySchedule(name: 'วันศุกร์', en: 'Friday', colorClass: '', items: []),
+        'จันทร์':
+            DaySchedule(name: 'วันจันทร์', en: 'Monday', colorClass: '', items: []),
+        'อังคาร':
+            DaySchedule(name: 'วันอังคาร', en: 'Tuesday', colorClass: '', items: []),
+        'พุธ': DaySchedule(
+            name: 'วันพุธ', en: 'Wednesday', colorClass: '', items: []),
+        'พฤหัสบดี': DaySchedule(
+            name: 'วันพฤหัสบดี', en: 'Thursday', colorClass: '', items: []),
+        'ศุกร์':
+            DaySchedule(name: 'วันศุกร์', en: 'Friday', colorClass: '', items: []),
       },
       bellPlans: {
-        'plan1': BellPlan(id: 'plan1', name: 'แผน 1 (ปกติ)', shortName: 'แผน 1 ปกติ', desc: '', periods: {}),
+        'plan1': BellPlan(
+            id: 'plan1',
+            name: 'แผน 1 (ปกติ)',
+            shortName: 'แผน 1 ปกติ',
+            desc: '',
+            periods: {}),
       },
     );
 
@@ -278,15 +366,41 @@ class ScheduleService extends ChangeNotifier {
       await updateWidget();
     } catch (_) {}
 
+    notifyListeners();
     return scheduleData!;
   }
 
+  Future<bool> checkDateRollover() async {
+    final todayStr = formatLocalDate(_clock());
+    if (_lastActiveDateStr == null) {
+      _lastActiveDateStr = todayStr;
+      return false;
+    }
+    if (_lastActiveDateStr == todayStr) return false;
+
+    _lastActiveDateStr = todayStr;
+    selectedPlanId = 'plan1';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(planKey, 'plan1');
+      await prefs.setString(planDateKey, todayStr);
+    } catch (_) {}
+    try {
+      await updateWidget();
+    } catch (_) {}
+    notifyListeners();
+    return true;
+  }
+
   Future<void> setPlan(String planId) async {
+    final todayStr = formatLocalDate(_clock());
+    _lastActiveDateStr = todayStr;
     selectedPlanId = planId;
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(planKey, planId);
+      await prefs.setString(planDateKey, todayStr);
     } catch (_) {}
     try {
       await updateWidget();
@@ -394,7 +508,8 @@ class ScheduleService extends ChangeNotifier {
       final remSecs = (firstTime.start * 60) - totalSecs;
       final remMins = (remSecs / 60).ceil();
       final nextName = firstItem.name ?? firstItem.title ?? 'คาบแรก';
-      final nextCode = firstItem.code != null && firstItem.code != '-' ? ' (${firstItem.code})' : '';
+      final nextCode =
+          firstItem.code != null && firstItem.code != '-' ? ' (${firstItem.code})' : '';
 
       String later = '';
       if (itemsWithTime.length > 1) {
@@ -449,10 +564,14 @@ class ScheduleService extends ChangeNotifier {
         final remMins = (remSecs / 60).ceil();
         final durationSecs = endSecs - startSecs;
         final elapsedSecs = totalSecs - startSecs;
-        final progress = durationSecs > 0 ? ((elapsedSecs / durationSecs) * 100).round().clamp(0, 100) : 50;
+        final progress =
+            durationSecs > 0 ? ((elapsedSecs / durationSecs) * 100).round().clamp(0, 100) : 50;
 
         final isBreak = item.type == 'break';
-        final isLunch = isBreak && (item.title?.contains('กลางวัน') == true || item.title?.contains('อาหาร') == true);
+        final isLunch = isBreak &&
+            (item.breakKey == 'lunch' ||
+                item.title?.contains('กลางวัน') == true ||
+                item.title?.contains('อาหาร') == true);
 
         String subjectName;
         String room;
@@ -534,6 +653,7 @@ class ScheduleService extends ChangeNotifier {
         laterSubject: status.laterSubject,
         scheduleJson: _rawScheduleJson,
         selectedPlanId: selectedPlanId,
+        selectedPlanDate: formatLocalDate(_clock()),
         isSimulatedTime: simulatedHour != null,
       );
     } catch (e) {

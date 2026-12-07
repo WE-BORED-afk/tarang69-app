@@ -46,6 +46,7 @@ class WidgetService {
     String? laterSubject,
     String? scheduleJson,
     String? selectedPlanId,
+    String? selectedPlanDate,
     bool isSimulatedTime = false,
   }) async {
     if (kIsWeb) return;
@@ -69,6 +70,9 @@ class WidgetService {
       }
       if (selectedPlanId != null) {
         await HomeWidget.saveWidgetData<String>('selected_plan_id', selectedPlanId);
+      }
+      if (selectedPlanDate != null) {
+        await HomeWidget.saveWidgetData<String>('selected_plan_date', selectedPlanDate);
       }
       await HomeWidget.saveWidgetData<bool>('simulated_active', isSimulatedTime);
 

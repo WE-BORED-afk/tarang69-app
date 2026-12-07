@@ -1,295 +1,619 @@
 import 'package:flutter/material.dart';
+import '../models/schedule_model.dart';
+import '../services/time_engine.dart';
+import '../theme/app_theme.dart';
+import 'tarang_common.dart';
 
 class NowNextBanner extends StatelessWidget {
-  final String currentSubject;
-  final String timeRange;
-  final String teacher;
-  final String nextSubject;
-  final int progressPercent;
-  final int remainingSeconds;
-  final bool isWeekend;
-  final bool isBeforeSchool;
-  final bool isAfterSchool;
-  final String? code;
-  final String? badge;
+  final DayState dayState;
+  final DaySchedule? daySchedule;
+  final String selectedDayKey;
+  final VoidCallback? onJumpToday;
 
   const NowNextBanner({
     super.key,
-    required this.currentSubject,
-    required this.timeRange,
-    required this.teacher,
-    required this.nextSubject,
-    required this.progressPercent,
-    this.remainingSeconds = 0,
-    this.isWeekend = false,
-    this.isBeforeSchool = false,
-    this.isAfterSchool = false,
-    this.code,
-    this.badge,
+    required this.dayState,
+    this.daySchedule,
+    this.selectedDayKey = 'จันทร์',
+    this.onJumpToday,
   });
-
-  String _formatCountdown(int totalSecs) {
-    if (totalSecs <= 0) return '00:00';
-    final h = totalSecs ~/ 3600;
-    final m = (totalSecs % 3600) ~/ 60;
-    final s = totalSecs % 60;
-    final mStr = m.toString().padLeft(2, '0');
-    final sStr = s.toString().padLeft(2, '0');
-    if (h > 0) {
-      final hStr = h.toString().padLeft(2, '0');
-      return '$hStr:$mStr:$sStr';
-    }
-    return '$mStr:$sStr';
-  }
 
   @override
   Widget build(BuildContext context) {
-    // 1. Weekend Theme
-    if (isWeekend) {
-      return Container(
-        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFF7C3AED), Color(0xFF9333EA), Color(0xFFDB2777)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xFF7C3AED).withValues(alpha: 0.3),
-              blurRadius: 16,
-              offset: const Offset(0, 6),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    final p = TarangPalette.of(context);
+    final nn = dayState.nowNext;
+
+    return switch (nn.status) {
+      NowNextStatus.inProgress => _buildInProgress(context, p, nn),
+      NowNextStatus.beforeSchool => _buildBeforeSchool(context, p, nn),
+      NowNextStatus.afterSchool => _buildAfterSchool(p),
+      NowNextStatus.weekend => _buildWeekend(p, nn),
+      NowNextStatus.pastDay || NowNextStatus.futureDay => _buildOtherDay(p, nn),
+    };
+  }
+
+  Widget _buildInProgress(
+    BuildContext context,
+    TarangPalette p,
+    NowNextState nn,
+  ) {
+    final cur = nn.currentItem;
+    final curTime = nn.currentTimeInfo;
+    if (cur == null || curTime == null) return _buildAfterSchool(p);
+
+    final isBreak = cur.type == 'break';
+    final cat = isBreak ? null : p.category(cur.effectiveCategory);
+
+    final bgColor = cat?.bg ?? p.bgSecondary;
+    final borderColor =
+        cat != null ? cat.bar.withValues(alpha: 0.24) : p.borderHairline;
+    final titleColor = cat?.text ?? p.textPrimary;
+    final metaColor =
+        cat != null ? cat.text.withValues(alpha: 0.85) : p.textSecondary;
+    final dividerColor =
+        cat != null ? cat.bar.withValues(alpha: 0.20) : p.borderHairline;
+    final badgeBorderColor =
+        cat != null ? cat.bar.withValues(alpha: 0.24) : p.borderHairline;
+
+    final title = isBreak
+        ? (curTime.title ?? cur.title ?? 'ช่วงพัก')
+        : (cur.name ?? cur.title ?? 'คาบเรียน');
+    final periodLabel = isBreak
+        ? (curTime.title ?? 'ช่วงพัก')
+        : 'คาบที่ ${curTime.label}';
+    final showRoom = cur.isSpecialRoom && (cur.room?.isNotEmpty ?? false);
+
+    return TintedAccentCard(
+      backgroundColor: bgColor,
+      borderColor: borderColor,
+      leftBarColor: cat?.bar,
+      leftBarWidth: 4.0,
+      borderRadius: 16.0,
+      padding: EdgeInsets.fromLTRB(cat != null ? 18 : 16, 14, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _TopStatusRow(
+            left: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Flexible(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.22),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text('🎉 ', style: TextStyle(fontSize: 12)),
-                        Flexible(
-                          child: Text(
-                            'วันหยุดสุดสัปดาห์',
-                            style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: p.accentRed,
+                    shape: BoxShape.circle,
                   ),
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Text(
-                    'Holiday Rest',
-                    style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    '${nn.statusLabel} · $periodLabel',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: p.accentRed,
+                    ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            Text(
-              currentSubject,
-              style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
+            right: _CountdownBadge(
+              text: 'เหลือ ${TimeEngine.formatCountdown(nn.remainingSecs)}',
+              borderColor: badgeBorderColor,
+              textColor: titleColor,
+              bgColor: p.bgPrimary,
             ),
-            const SizedBox(height: 6),
-            const Text(
-              'พักผ่อนเติมพลังให้เต็มที่ หรือเลือกแท็บวันจันทร์-ศุกร์เพื่อดูตารางเรียนล่วงหน้าได้เลย!',
-              style: TextStyle(color: Color(0xFFF3E8FF), fontSize: 12, height: 1.4),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w700,
+              color: titleColor,
+              letterSpacing: -0.3,
+              height: 1.3,
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                curTime.timeStr,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: metaColor,
+                  fontFeatures: tabularNumFeatures,
+                ),
+              ),
+              if (cur.code != null && cur.code!.isNotEmpty && cur.code != '-')
+                Text(
+                  cur.code!,
+                  style: TextStyle(fontSize: 13, color: metaColor),
+                ),
+              if (cur.teacher != null &&
+                  cur.teacher!.isNotEmpty &&
+                  cur.teacher != '-')
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.person_outline_rounded,
+                        size: 13.5, color: metaColor),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        cur.teacher!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, color: metaColor),
+                      ),
+                    ),
+                  ],
+                ),
+              if (showRoom) SpecialRoomPill(label: cur.room!, fontSize: 12),
+            ],
+          ),
+          Container(
+            height: 1,
+            color: dividerColor,
+            margin: const EdgeInsets.symmetric(vertical: 10),
+          ),
+          _buildNextRow(p, nn, titleColor, metaColor),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNextRow(
+    TarangPalette p,
+    NowNextState nn,
+    Color titleColor,
+    Color metaColor,
+  ) {
+    final nextItem = nn.nextItem;
+    final nextTime = nn.nextTimeInfo;
+    if (nextItem == null || nextTime == null) {
+      return Text(
+        'คาบสุดท้ายของวันนี้แล้ว',
+        style: TextStyle(fontSize: 13, color: metaColor),
       );
     }
 
-    // 2. Regular Weekday (Live Period / Before / After)
-    final bool hasCountdown = remainingSeconds > 0;
-    final countdownText = _formatCountdown(remainingSeconds);
+    final nName = nextItem.type == 'break'
+        ? (nextTime.title ?? nextItem.title ?? 'ช่วงพัก')
+        : (nextItem.name ?? nextItem.title ?? '');
+    final nRoom = nextItem.isSpecialRoom
+        ? (nextItem.roomShort ?? nextItem.room ?? '')
+        : '';
 
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: isAfterSchool
-              ? const [Color(0xFF312E81), Color(0xFF4338CA), Color(0xFF4F46E5)]
-              : isBeforeSchool
-                  ? const [Color(0xFF4F46E5), Color(0xFF6366F1), Color(0xFF7C3AED)]
-                  : const [Color(0xFF4338CA), Color(0xFF4F46E5), Color(0xFF2563EB)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+    return Row(
+      children: [
+        Expanded(
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'ถัดไป:',
+                style: TextStyle(fontSize: 13, color: metaColor),
+              ),
+              Text(
+                nName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: titleColor,
+                ),
+              ),
+              if (nRoom.isNotEmpty) SpecialRoomPill(label: nRoom, fontSize: 11.5),
+            ],
+          ),
         ),
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF4F46E5).withValues(alpha: 0.3),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+        const SizedBox(width: 8),
+        Text(
+          '${nextTime.startStr} น.',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: metaColor,
+            fontFeatures: tabularNumFeatures,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBeforeSchool(
+    BuildContext context,
+    TarangPalette p,
+    NowNextState nn,
+  ) {
+    final next = nn.nextItem;
+    final nextTime = nn.nextTimeInfo;
+    if (next == null || nextTime == null) return _buildAfterSchool(p);
+
+    final isBreak = next.type == 'break';
+    final cat = isBreak ? null : p.category(next.effectiveCategory);
+
+    final bgColor = cat?.bg ?? p.bgSecondary;
+    final borderColor =
+        cat != null ? cat.bar.withValues(alpha: 0.24) : p.borderHairline;
+    final titleColor = cat?.text ?? p.textPrimary;
+    final metaColor =
+        cat != null ? cat.text.withValues(alpha: 0.85) : p.textSecondary;
+    final badgeBorderColor =
+        cat != null ? cat.bar.withValues(alpha: 0.24) : p.borderHairline;
+
+    final nName = isBreak
+        ? (nextTime.title ?? next.title ?? 'ช่วงพัก')
+        : (next.name ?? next.title ?? '');
+    final headingPrefix =
+        nn.statusLabel == 'คาบถัดไป' ? 'คาบถัดไป: ' : 'คาบแรก: ';
+    final showRoom = next.isSpecialRoom && (next.room?.isNotEmpty ?? false);
+
+    return TintedAccentCard(
+      backgroundColor: bgColor,
+      borderColor: borderColor,
+      leftBarColor: cat?.bar,
+      leftBarWidth: 4.0,
+      borderRadius: 16.0,
+      padding: EdgeInsets.fromLTRB(cat != null ? 18 : 16, 14, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _TopStatusRow(
+            left: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.wb_sunny_outlined, size: 14, color: p.textSecondary),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    nn.statusLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: p.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            right: _CountdownBadge(
+              text: 'อีก ${TimeEngine.formatDurationThai(nn.remainingSecs)}',
+              borderColor: badgeBorderColor,
+              textColor: titleColor,
+              bgColor: p.bgPrimary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '$headingPrefix$nName',
+            style: TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w700,
+              color: titleColor,
+              letterSpacing: -0.3,
+              height: 1.3,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'เริ่ม ${nextTime.startStr} น.',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: metaColor,
+                  fontFeatures: tabularNumFeatures,
+                ),
+              ),
+              if (next.teacher != null &&
+                  next.teacher!.isNotEmpty &&
+                  next.teacher != '-')
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.person_outline_rounded,
+                        size: 13.5, color: metaColor),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        next.teacher!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, color: metaColor),
+                      ),
+                    ),
+                  ],
+                ),
+              if (showRoom) SpecialRoomPill(label: next.room!, fontSize: 12),
+            ],
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildAfterSchool(TarangPalette p) {
+    return TintedAccentCard(
+      backgroundColor: p.bgSecondary,
+      borderColor: p.borderHairline,
+      borderRadius: 16.0,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _TopStatusRow(
+            left: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.check_rounded, size: 14, color: p.textSecondary),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    'สรุปวันนี้',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: p.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            right: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              decoration: BoxDecoration(
+                color: p.bgPrimary,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: p.borderHairline),
+              ),
+              child: Text(
+                '8 / 8 คาบ',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: p.textPrimary,
+                  fontFeatures: tabularNumFeatures,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'หมดคาบเรียนของวันนี้แล้ว',
+            style: TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w700,
+              color: p.textPrimary,
+              letterSpacing: -0.3,
+              height: 1.3,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'พักผ่อนหรือเตรียมตัวสำหรับวันถัดไป',
+            style: TextStyle(fontSize: 13, color: p.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWeekend(TarangPalette p, NowNextState nn) {
+    final dayName = daySchedule?.name ?? 'วันจันทร์';
+    final firstInfo = (nn.nextItem != null && nn.nextTimeInfo != null)
+        ? 'คาบแรก$dayName: ${nn.nextItem!.name ?? ''} (${nn.nextTimeInfo!.startStr} น.)'
+        : '';
+
+    return TintedAccentCard(
+      backgroundColor: p.bgSecondary,
+      borderColor: p.borderHairline,
+      borderRadius: 16.0,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
+              Icon(Icons.calendar_today_outlined,
+                  size: 14, color: p.textSecondary),
+              const SizedBox(width: 6),
               Flexible(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(12),
+                child: Text(
+                  'วันหยุดสุดสัปดาห์',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: p.textSecondary,
                   ),
-                  child: badge != null && badge!.isNotEmpty
-                      ? Text(
-                          badge!,
-                          style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-                          overflow: TextOverflow.ellipsis,
-                        )
-                      : Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              isAfterSchool
-                                  ? Icons.stars_rounded
-                                  : isBeforeSchool
-                                      ? Icons.wb_sunny_rounded
-                                      : Icons.radio_button_checked,
-                              size: 14,
-                              color: isAfterSchool ? Colors.amberAccent : Colors.greenAccent,
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                isAfterSchool
-                                    ? 'เลิกเรียนแล้ว'
-                                    : isBeforeSchool
-                                        ? 'เตรียมตัวเข้าเรียน'
-                                        : 'คาบเรียนปัจจุบัน',
-                                style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
                 ),
               ),
-              const SizedBox(width: 8),
-              if (hasCountdown)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.28),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'วันนี้ไม่มีตารางเรียน',
+            style: TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w700,
+              color: p.textPrimary,
+              letterSpacing: -0.3,
+              height: 1.3,
+            ),
+          ),
+          if (firstInfo.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              firstInfo,
+              style: TextStyle(
+                fontSize: 13,
+                color: p.textSecondary,
+                fontFeatures: tabularNumFeatures,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOtherDay(TarangPalette p, NowNextState nn) {
+    final dayTitle = daySchedule?.name ?? selectedDayKey;
+    final relText =
+        nn.status == NowNextStatus.pastDay ? 'ตารางย้อนหลัง' : 'ตารางล่วงหน้า';
+    final firstText = (nn.nextItem != null && nn.nextTimeInfo != null)
+        ? 'คาบแรก: ${nn.nextItem!.name ?? ''} · เริ่ม ${nn.nextTimeInfo!.startStr} น.'
+        : '';
+
+    return TintedAccentCard(
+      backgroundColor: p.bgSecondary,
+      borderColor: p.borderHairline,
+      borderRadius: 16.0,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _TopStatusRow(
+            left: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.calendar_today_outlined,
+                    size: 14, color: p.textSecondary),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    relText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: p.textSecondary,
+                    ),
                   ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.timer_outlined, size: 13, color: Color(0xFFFDE047)),
-                      const SizedBox(width: 4),
-                      Text(
-                        'เหลือ $countdownText',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.5,
+                ),
+              ],
+            ),
+            right: onJumpToday != null
+                ? InkWell(
+                    onTap: onJumpToday,
+                    borderRadius: BorderRadius.circular(6),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      child: Text(
+                        'กลับไปวันนี้',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: p.accentBlue,
                         ),
                       ),
-                    ],
-                  ),
-                )
-              else
-                Text(
-                  timeRange,
-                  style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w500),
-                ),
-            ],
+                    ),
+                  )
+                : const SizedBox.shrink(),
           ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  code != null && code!.isNotEmpty && code != '-'
-                      ? '$currentSubject ($code)'
-                      : currentSubject,
-                  style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
-                ),
+          const SizedBox(height: 8),
+          Text(
+            dayTitle,
+            style: TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w700,
+              color: p.textPrimary,
+              letterSpacing: -0.3,
+              height: 1.3,
+            ),
+          ),
+          if (firstText.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              firstText,
+              style: TextStyle(
+                fontSize: 13,
+                color: p.textSecondary,
+                fontFeatures: tabularNumFeatures,
               ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              if (teacher != '-')
-                Expanded(
-                  child: Text(
-                    '👨‍🏫 $teacher',
-                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
-                    overflow: TextOverflow.ellipsis,
-                    maxLines: 1,
-                  ),
-                )
-              else
-                const Spacer(),
-              if (hasCountdown) ...[
-                if (teacher != '-') const SizedBox(width: 8),
-                Text(
-                  timeRange,
-                  style: const TextStyle(color: Colors.white70, fontSize: 11),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 14),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-              value: progressPercent / 100,
-              backgroundColor: Colors.white24,
-              valueColor: const AlwaysStoppedAnimation<Color>(Colors.greenAccent),
-              minHeight: 6,
             ),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.only(top: 8),
-            decoration: const BoxDecoration(
-              border: Border(top: BorderSide(color: Colors.white12)),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.arrow_forward_rounded, size: 14, color: Colors.white70),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    nextSubject,
-                    style: const TextStyle(color: Colors.white70, fontSize: 12),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _TopStatusRow extends StatelessWidget {
+  final Widget left;
+  final Widget right;
+
+  const _TopStatusRow({required this.left, required this.right});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Flexible(child: left),
+        const SizedBox(width: 8),
+        right,
+      ],
+    );
+  }
+}
+
+class _CountdownBadge extends StatelessWidget {
+  final String text;
+  final Color borderColor;
+  final Color textColor;
+  final Color bgColor;
+
+  const _CountdownBadge({
+    required this.text,
+    required this.borderColor,
+    required this.textColor,
+    required this.bgColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.access_time_rounded, size: 13, color: textColor),
+          const SizedBox(width: 5),
+          Text(
+            text,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: textColor,
+              fontFeatures: tabularNumFeatures,
             ),
           ),
         ],

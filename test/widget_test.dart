@@ -13,19 +13,12 @@ import 'package:tarang69/models/schedule_model.dart';
 import 'package:tarang69/services/schedule_service.dart';
 import 'package:tarang69/widgets/now_next_banner.dart';
 import 'package:tarang69/widgets/plan_bottom_sheet.dart';
-
-String _cellText(DataCell cell) {
-  final child = cell.child;
-  if (child is Text) return child.data ?? '';
-  if (child is Column) {
-    return child.children.whereType<Text>().map((t) => t.data ?? '').join(' ');
-  }
-  return '';
-}
+import 'package:tarang69/widgets/schedule_sheets.dart';
 
 Future<void> _pumpUntilLoaded(WidgetTester tester) async {
-  for (int i = 0; i < 80 && find.text('📊').evaluate().isEmpty; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+  for (int i = 0; i < 80 && find.text('รายวัน').evaluate().isEmpty; i++) {
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
     await tester.pump();
   }
 }
@@ -43,70 +36,106 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('Tarang69App smoke test', (WidgetTester tester) async {
+  testWidgets('Tarang69App smoke test renders Apple HIG header and views',
+      (WidgetTester tester) async {
     final scheduleService = _createOfflineService();
     await tester.pumpWidget(Tarang69App(scheduleService: scheduleService));
     await _pumpUntilLoaded(tester);
+
     expect(find.byType(Tarang69App), findsOneWidget);
+    expect(find.text('TARANG69'), findsOneWidget);
+    expect(find.text('ม.6/9'), findsOneWidget);
+    expect(find.text('รายวัน'), findsOneWidget);
+    expect(find.text('สัปดาห์'), findsOneWidget);
   });
 
-  testWidgets('Weekly table aligns subjects to true period columns 1..8 across double/triple periods',
+  testWidgets('Mobile weekly view shows 5-day agenda and opens daily on tap',
       (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     final scheduleService = _createOfflineService(
       clock: () => DateTime(2026, 11, 9, 9, 30),
     );
     await tester.pumpWidget(Tarang69App(scheduleService: scheduleService));
     await _pumpUntilLoaded(tester);
 
-    await tester.tap(find.text('📊'));
+    await tester.tap(find.text('สัปดาห์'));
     await tester.pump();
 
-    final table = tester.widget<DataTable>(find.byType(DataTable));
-    final monCells = table.rows[0].cells;
-    final wedCells = table.rows[2].cells;
-    final friCells = table.rows[4].cells;
+    expect(find.text('วันจันทร์'), findsOneWidget);
+    expect(find.text('วันพุธ'), findsOneWidget);
+    expect(find.text('คาบอิสระ (3 คาบ)'), findsOneWidget);
 
-    expect(_cellText(monCells[3]), 'วิชาคอมพิวเตอร์');
-    expect(_cellText(monCells[4]), 'วิชาคอมพิวเตอร์');
-    expect(_cellText(monCells[5]), 'คณิตศาสตร์พื้นฐาน');
-    expect(_cellText(monCells[8]), 'อบรมคุณธรรม');
+    await tester.ensureVisible(find.text('วันพุธ'));
+    await tester.tap(find.text('วันพุธ'));
+    await tester.pump();
 
-    expect(_cellText(wedCells[2]), 'ฟิสิกส์');
-    expect(_cellText(wedCells[4]), 'การงานอาชีพพื้นฐาน');
-    expect(_cellText(wedCells[8]), 'โฮมรูม');
-
-    expect(_cellText(friCells[6]), 'คาบอิสระ (3 คาบ)');
-    expect(_cellText(friCells[7]), 'คาบอิสระ (3 คาบ)');
-    expect(_cellText(friCells[8]), 'คาบอิสระ (3 คาบ)');
+    expect(find.textContaining('วันพุธ · 11 พ.ย.'), findsOneWidget);
   });
 
-  testWidgets('NowNextBanner stays locked to today even when inspecting another weekday tab',
+  testWidgets('Desktop weekly view shows 5-column time-grid without overflow',
       (WidgetTester tester) async {
-    // Monday 09:30 -> Period 2: ภาษาอังกฤษอ่าน-เขียน (อ33202)
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     final scheduleService = _createOfflineService(
       clock: () => DateTime(2026, 11, 9, 9, 30),
     );
     await tester.pumpWidget(Tarang69App(scheduleService: scheduleService));
     await _pumpUntilLoaded(tester);
 
-    final bannerBefore = tester.widget<NowNextBanner>(find.byType(NowNextBanner));
-    expect(bannerBefore.currentSubject, 'ภาษาอังกฤษอ่าน-เขียน');
-    expect(find.text('🟢 สด'), findsOneWidget);
-
-    // Switch tab to Tuesday (Tue Period 2 is ดนตรี นาฏศิลป์)
-    await tester.tap(find.text('อังคาร'));
+    await tester.tap(find.text('สัปดาห์'));
     await tester.pump();
 
-    expect(find.text('วันอังคาร • Timeline'), findsOneWidget);
-    final bannerAfter = tester.widget<NowNextBanner>(find.byType(NowNextBanner));
-    expect(bannerAfter.currentSubject, 'ภาษาอังกฤษอ่าน-เขียน');
-    expect(find.text('ดนตรี นาฏศิลป์ (ศ33102)', findRichText: true), findsOneWidget);
-    expect(find.text('🟢 สด'), findsNothing);
+    expect(find.text('เวลา'), findsOneWidget);
+    expect(find.text('วันจันทร์'), findsOneWidget);
+    expect(find.text('วันศุกร์'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('HomeScreen refreshes automatically when background fetchRemoteUpdate finishes',
+  testWidgets(
+      'Switching weekday updates Daily NowNextBanner while Weekly stays locked to today',
       (WidgetTester tester) async {
-    final modified = jsonDecode(File('assets/data/schedule.json').readAsStringSync()) as Map<String, dynamic>;
+    // Monday 09:30 -> Period 2: ภาษาอังกฤษอ่าน-เขียน
+    final scheduleService = _createOfflineService(
+      clock: () => DateTime(2026, 11, 9, 9, 30),
+    );
+    await tester.pumpWidget(Tarang69App(scheduleService: scheduleService));
+    await _pumpUntilLoaded(tester);
+
+    final bannerBefore =
+        tester.widget<NowNextBanner>(find.byType(NowNextBanner));
+    expect(bannerBefore.dayState.nowNext.status, NowNextStatus.inProgress);
+    expect(bannerBefore.dayState.nowNext.currentItem?.name, 'ภาษาอังกฤษอ่าน-เขียน');
+
+    // Switch tab to Tuesday (10 Nov)
+    await tester.tap(find.text('10'));
+    await tester.pump();
+
+    expect(find.text('ตารางล่วงหน้า'), findsOneWidget);
+    expect(find.text('กลับไปวันนี้'), findsOneWidget);
+    expect(find.text('วันอังคาร · 10 พ.ย.'), findsOneWidget);
+
+    // Switch to Weekly -> banner stays locked to Monday's live period
+    await tester.tap(find.text('สัปดาห์'));
+    await tester.pump();
+
+    final weeklyBanner =
+        tester.widget<NowNextBanner>(find.byType(NowNextBanner));
+    expect(weeklyBanner.dayState.nowNext.status, NowNextStatus.inProgress);
+    expect(weeklyBanner.dayState.nowNext.currentItem?.name, 'ภาษาอังกฤษอ่าน-เขียน');
+  });
+
+  testWidgets(
+      'HomeScreen refreshes automatically when background fetchRemoteUpdate finishes',
+      (WidgetTester tester) async {
+    final modified = jsonDecode(
+        File('assets/data/schedule.json').readAsStringSync()) as Map<String, dynamic>;
     modified['schedule']['จันทร์']['items'][0]['name'] = 'ดาราศาสตร์ออนไลน์';
 
     final responseCompleter = Completer<http.Response>();
@@ -118,39 +147,59 @@ void main() {
     await tester.pumpWidget(Tarang69App(scheduleService: scheduleService));
     await _pumpUntilLoaded(tester);
 
-    // Initial asset load shows ชีวะ in NowNextBanner
-    expect(tester.widget<NowNextBanner>(find.byType(NowNextBanner)).currentSubject, 'ชีวะ');
+    expect(
+      tester.widget<NowNextBanner>(find.byType(NowNextBanner)).dayState.nowNext.currentItem?.name,
+      'ชีวะ',
+    );
 
-    // Remote fetch completes later in background
     responseCompleter.complete(
       http.Response.bytes(utf8.encode(jsonEncode(modified)), 200),
     );
     for (int i = 0;
         i < 80 &&
-            tester.widget<NowNextBanner>(find.byType(NowNextBanner)).currentSubject !=
+            tester
+                    .widget<NowNextBanner>(find.byType(NowNextBanner))
+                    .dayState
+                    .nowNext
+                    .currentItem
+                    ?.name !=
                 'ดาราศาสตร์ออนไลน์';
         i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)));
       await tester.pump();
     }
 
-    expect(tester.widget<NowNextBanner>(find.byType(NowNextBanner)).currentSubject, 'ดาราศาสตร์ออนไลน์');
+    expect(
+      tester.widget<NowNextBanner>(find.byType(NowNextBanner)).dayState.nowNext.currentItem?.name,
+      'ดาราศาสตร์ออนไลน์',
+    );
   });
 
-  testWidgets('NowNextBanner renders long teacher name without RenderFlex overflow on 320px width',
+  testWidgets(
+      'NowNextBanner renders long teacher name without RenderFlex overflow on 320px width',
       (WidgetTester tester) async {
+    final raw = jsonDecode(
+        File('assets/data/schedule.json').readAsStringSync()) as Map<String, dynamic>;
+    raw['schedule']['จันทร์']['items'][3]['teacher'] =
+        'ครูผู้สอนชื่อยาวมากพิเศษสำหรับทดสอบหน้าจอแคบ';
+    final parsed = FullScheduleData.fromJson(raw);
+    final dayState = TimeEngine.computeDayState(
+      parsed,
+      parsed.bellPlans['plan1']!,
+      'จันทร์',
+      DateTime(2026, 11, 9, 11, 0),
+    );
+
     await tester.pumpWidget(
-      const MaterialApp(
+      MaterialApp(
         home: Scaffold(
           body: SizedBox(
             width: 320,
             child: NowNextBanner(
-              currentSubject: 'วิชาคอมพิวเตอร์',
-              timeRange: '10.20 - 12.00 น.',
-              teacher: 'ครูผู้สอนชื่อยาวมากพิเศษสำหรับทดสอบหน้าจอแคบ',
-              nextSubject: 'พักกลางวัน 50 นาที (12.00 น.)',
-              progressPercent: 50,
-              remainingSeconds: 1800,
+              dayState: dayState,
+              daySchedule: parsed.schedule['จันทร์'],
+              selectedDayKey: 'จันทร์',
             ),
           ),
         ),
@@ -161,7 +210,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Morning break displays break badge in banner and active marker in timeline',
+  testWidgets('HomeScreen renders cleanly without overflow on 320x640 viewport',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final scheduleService = _createOfflineService(
+      clock: () => DateTime(2026, 11, 9, 11, 0),
+    );
+    await tester.pumpWidget(Tarang69App(scheduleService: scheduleService));
+    await _pumpUntilLoaded(tester);
+
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Morning break displays break status and live countdown',
       (WidgetTester tester) async {
     final scheduleService = _createOfflineService(
       clock: () => DateTime(2026, 11, 9, 10, 5),
@@ -169,12 +234,11 @@ void main() {
     await tester.pumpWidget(Tarang69App(scheduleService: scheduleService));
     await _pumpUntilLoaded(tester);
 
-    expect(find.text('☕ พักเบรก'), findsOneWidget);
-    expect(find.text('คาบเรียนปัจจุบัน'), findsNothing);
-    expect(find.text('ตอนนี้'), findsOneWidget);
+    expect(find.textContaining('กำลังพัก'), findsOneWidget);
+    expect(find.textContaining('เหลือ 15:00'), findsWidgets);
   });
 
-  testWidgets('Before school headline does not append first subject code',
+  testWidgets('Before school shows prepare status and first subject',
       (WidgetTester tester) async {
     final scheduleService = _createOfflineService(
       clock: () => DateTime(2026, 11, 9, 8, 0),
@@ -182,13 +246,80 @@ void main() {
     await tester.pumpWidget(Tarang69App(scheduleService: scheduleService));
     await _pumpUntilLoaded(tester);
 
-    expect(find.text('ยังไม่เริ่มคาบเรียน'), findsOneWidget);
-    expect(find.text('ยังไม่เริ่มคาบเรียน (ว33103)'), findsNothing);
+    expect(find.text('เตรียมตัวเข้าเรียน'), findsOneWidget);
+    expect(find.text('คาบแรก: ชีวะ'), findsOneWidget);
+  });
+
+  testWidgets('Tapping a timeline subject opens SubjectDetailSheet',
+      (WidgetTester tester) async {
+    final scheduleService = _createOfflineService(
+      clock: () => DateTime(2026, 11, 9, 11, 0),
+    );
+    await tester.pumpWidget(Tarang69App(scheduleService: scheduleService));
+    await _pumpUntilLoaded(tester);
+
+    await tester.tap(find.text('วิชาคอมพิวเตอร์').last);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SubjectDetailSheet), findsOneWidget);
+    expect(find.text('ครูผู้สอน'), findsOneWidget);
+    expect(find.text('ห้องเรียน'), findsOneWidget);
+    expect(find.text('ห้องคอม 6'), findsWidgets);
+  });
+
+  testWidgets('FilterBottomSheet filters special room subjects and clears',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(600, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final scheduleService = _createOfflineService(
+      clock: () => DateTime(2026, 11, 9, 8, 30),
+    );
+    await tester.pumpWidget(Tarang69App(scheduleService: scheduleService));
+    await _pumpUntilLoaded(tester);
+
+    await tester.tap(find.text('กรองวิชา'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('เฉพาะวิชาเดินเรียน (ห้องพิเศษ)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('กำลังกรอง: เฉพาะวิชาเดินเรียน (ห้องพิเศษ)'), findsOneWidget);
+
+    await tester.tap(find.text('ล้างตัวกรอง'));
+    await tester.pump();
+
+    expect(find.text('กำลังกรอง: เฉพาะวิชาเดินเรียน (ห้องพิเศษ)'), findsNothing);
+  });
+
+  testWidgets('Theme toggle switches between Light and Dark mode',
+      (WidgetTester tester) async {
+    final scheduleService = _createOfflineService(
+      clock: () => DateTime(2026, 11, 9, 8, 30),
+    );
+    await tester.pumpWidget(Tarang69App(scheduleService: scheduleService));
+    await _pumpUntilLoaded(tester);
+
+    expect(
+      Theme.of(tester.element(find.text('TARANG69'))).brightness,
+      Brightness.light,
+    );
+
+    await tester.tap(find.byIcon(Icons.dark_mode_outlined));
+    await tester.pumpAndSettle();
+
+    expect(
+      Theme.of(tester.element(find.text('TARANG69'))).brightness,
+      Brightness.dark,
+    );
   });
 
   testWidgets('PlanBottomSheet renders without overflow on 320x360 viewport',
       (WidgetTester tester) async {
-    final raw = jsonDecode(File('assets/data/schedule.json').readAsStringSync()) as Map<String, dynamic>;
+    final raw = jsonDecode(
+        File('assets/data/schedule.json').readAsStringSync()) as Map<String, dynamic>;
     final parsed = FullScheduleData.fromJson(raw);
 
     tester.view.physicalSize = const Size(320, 360);
@@ -216,7 +347,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Exact alarm permission banner renders on Android when denied and can be dismissed',
+  testWidgets(
+      'Exact alarm permission banner renders on Android when denied and can be dismissed',
       (WidgetTester tester) async {
     const channel = MethodChannel('com.example.tarang69/exact_alarm');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -249,7 +381,8 @@ void main() {
     }
   });
 
-  testWidgets('PlanBottomSheet highlights fallback plan1 when cached selectedPlanId is unknown',
+  testWidgets(
+      'PlanBottomSheet highlights fallback plan1 when cached selectedPlanId is unknown',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({
       ScheduleService.planKey: 'plan99',
@@ -263,6 +396,6 @@ void main() {
     await tester.tap(find.text('แผน 1 ปกติ'));
     await tester.pumpAndSettle();
 
-    expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
   });
 }

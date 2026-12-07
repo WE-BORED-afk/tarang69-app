@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'screens/home_screen.dart';
 import 'services/schedule_service.dart';
 import 'services/widget_service.dart';
+import 'theme/app_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -28,18 +29,18 @@ class Tarang69App extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'TARANG69',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF4F46E5),
-          primary: const Color(0xFF4F46E5),
-          surface: const Color(0xFFF8FAFC),
-        ),
-      ),
-      home: HomeScreen(scheduleService: scheduleService),
+    return ListenableBuilder(
+      listenable: scheduleService,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'TARANG69 — ตารางเรียน ม.6/9',
+          debugShowCheckedModeBanner: false,
+          theme: TarangTheme.light(),
+          darkTheme: TarangTheme.dark(),
+          themeMode: scheduleService.themeMode,
+          home: HomeScreen(scheduleService: scheduleService),
+        );
+      },
     );
   }
 }

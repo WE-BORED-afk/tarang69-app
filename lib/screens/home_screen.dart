@@ -3,9 +3,13 @@ import 'package:flutter/material.dart';
 import '../models/schedule_model.dart';
 import '../services/schedule_service.dart';
 import '../services/widget_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/daily_timeline.dart';
 import '../widgets/now_next_banner.dart';
-import '../widgets/timeline_card.dart';
 import '../widgets/plan_bottom_sheet.dart';
+import '../widgets/schedule_sheets.dart';
+import '../widgets/tarang_common.dart';
+import '../widgets/weekly_view.dart';
 
 class HomeScreen extends StatefulWidget {
   final ScheduleService scheduleService;
@@ -21,7 +25,8 @@ const bool _enableTimeSimulator = bool.fromEnvironment('ENABLE_TIME_SIM');
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String selectedDay = 'จันทร์';
   String? _lastKnownDayKey;
-  bool isTableView = false;
+  bool isWeeklyView = false;
+  String filterValue = 'all';
   FullScheduleData? data;
   bool isLoading = true;
   bool showSimulator = false;
@@ -39,11 +44,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _loadData();
     _checkExactAlarmPermission();
 
-    // Live countdown timer ticking every second
-    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (mounted && !isLoading && !isTableView) {
-        setState(() {});
-      }
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || isLoading) return;
+      _handleTick();
     });
   }
 
@@ -55,9 +58,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  Future<void> _handleTick() async {
+    final rolledOver = await widget.scheduleService.checkDateRollover();
+    if (!mounted) return;
+    if (rolledOver) {
+      final currentDayKey = widget.scheduleService.getActualTodayThaiKey();
+      _lastKnownDayKey = currentDayKey;
+      if (currentDayKey != null) {
+        selectedDay = currentDayKey;
+      }
+    }
+    setState(() {});
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
+    widget.scheduleService.checkDateRollover();
     final currentDayKey = widget.scheduleService.getActualTodayThaiKey();
     if (currentDayKey != _lastKnownDayKey) {
       _lastKnownDayKey = currentDayKey;
@@ -88,7 +105,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ..showSnackBar(
         SnackBar(
           content: Text(
-            ok ? 'อัปเดตตารางเรียนล่าสุดแล้ว' : 'ไม่สามารถซิงก์ออนไลน์ได้ ใช้ข้อมูลในเครื่อง',
+            ok
+                ? 'อัปเดตตารางเรียนล่าสุดแล้ว'
+                : 'ไม่สามารถซิงก์ออนไลน์ได้ ใช้ข้อมูลในเครื่อง',
           ),
           duration: const Duration(seconds: 2),
         ),
@@ -121,15 +140,42 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  void _jumpToToday() {
+    setState(() {
+      selectedDay = widget.scheduleService.getDefaultViewDayKey();
+    });
+  }
+
+  void _prevDay() {
+    final order = data?.dayOrder ?? TimeEngine.defaultDayOrder;
+    final idx = order.indexOf(selectedDay);
+    final nextIdx = idx > 0 ? idx - 1 : order.length - 1;
+    setState(() {
+      selectedDay = order[nextIdx];
+    });
+  }
+
+  void _nextDay() {
+    final order = data?.dayOrder ?? TimeEngine.defaultDayOrder;
+    final idx = order.indexOf(selectedDay);
+    final nextIdx = idx < order.length - 1 ? idx + 1 : 0;
+    setState(() {
+      selectedDay = order[nextIdx];
+    });
+  }
+
   void _openPlanSelector() {
     if (data == null) return;
+    final p = TarangPalette.of(context);
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => PlanBottomSheet(
+      barrierColor: p.bgScrim,
+      isScrollControlled: true,
+      builder: (_) => PlanBottomSheet(
         plans: data!.bellPlans,
-        currentPlanId:
-            widget.scheduleService.resolveActivePlan(data)?.id ?? widget.scheduleService.selectedPlanId,
+        currentPlanId: widget.scheduleService.resolveActivePlan(data)?.id ??
+            widget.scheduleService.selectedPlanId,
         onPlanSelected: (newPlanId) {
           widget.scheduleService.setPlan(newPlanId);
         },
@@ -137,36 +183,87 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  void _setSimTime(int? h, int? m, String label) {
+  void _openFilterSelector() {
+    if (data == null) return;
+    final p = TarangPalette.of(context);
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      barrierColor: p.bgScrim,
+      isScrollControlled: true,
+      builder: (_) => FilterBottomSheet(
+        categories: data!.categories,
+        currentFilter: filterValue,
+        onFilterSelected: (val) {
+          setState(() {
+            filterValue = val;
+          });
+        },
+      ),
+    );
+  }
+
+  void _openSubjectDetail(String dayKey, EnrichedPeriodEntry entry) {
+    final p = TarangPalette.of(context);
+    final dayName = data?.schedule[dayKey]?.name ?? 'วัน$dayKey';
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      barrierColor: p.bgScrim,
+      isScrollControlled: true,
+      builder: (_) => SubjectDetailSheet(dayName: dayName, entry: entry),
+    );
+  }
+
+  void _setSimTime(int? h, int? m, String label, [String? dayKey]) {
     setState(() {
-      widget.scheduleService.setSimulatedTime(h, m, label);
+      widget.scheduleService.setSimulatedTime(h, m, label, dayKey);
+      if (dayKey != null) {
+        selectedDay = dayKey;
+      }
     });
+  }
+
+  FilterOption _activeFilterOption() {
+    final opts = FilterOption.buildList(data?.categories ?? const []);
+    return opts.firstWhere(
+      (o) => o.value == filterValue,
+      orElse: () => opts.first,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final p = TarangPalette.of(context);
+
     if (isLoading) {
-      return const Scaffold(
+      return Scaffold(
+        backgroundColor: p.bgPrimary,
         body: Center(
-          child: CircularProgressIndicator(color: Color(0xFF4F46E5)),
+          child: CircularProgressIndicator(color: p.accentBlue),
         ),
       );
     }
 
     if (data == null) {
       return Scaffold(
+        backgroundColor: p.bgPrimary,
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text(
+                Text(
                   'ไม่สามารถโหลดข้อมูลตารางเรียนได้',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF334155)),
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: p.textPrimary,
+                  ),
                 ),
                 const SizedBox(height: 12),
-                ElevatedButton(
+                FilledButton(
                   onPressed: () {
                     setState(() {
                       isLoading = true;
@@ -182,361 +279,680 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
 
-    final daySchedule = data!.schedule[selectedDay];
+    final nowDate = widget.scheduleService.now;
+    final weekInfo = widget.scheduleService.getWeekDates(nowDate);
     final plan = widget.scheduleService.resolveActivePlan(data);
-    final actualTodayKey = widget.scheduleService.getActualTodayThaiKey();
-    final isToday = selectedDay == actualTodayKey;
-    final status = widget.scheduleService.getCurrentStatus(actualTodayKey ?? 'จันทร์');
+    final activeFilterOpt = _activeFilterOption();
+    final hasActiveFilter = filterValue != 'all';
 
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [Color(0xFFFDFBFB), Color(0xFFF3E7E9), Color(0xFFE3EEFF)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-        ),
-        child: SafeArea(
-          child: Column(
-            children: [
-              // 1. Web-Matching Header Bar
-              _buildHeaderBar(),
-
-              // 2. Main Content (Daily Timeline or Weekly Table)
-              Expanded(
-                child: isTableView
-                    ? _buildWeeklyTableView()
-                    : _buildDailyTimelineView(daySchedule, plan, isToday, status),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildHeaderBar() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.85),
-        border: const Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          // Logo & Title
-          Row(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: Image.asset(
-                  'assets/icons/app_icon.png',
-                  width: 36,
-                  height: 36,
-                  fit: BoxFit.cover,
-                ),
-              ),
-              const SizedBox(width: 10),
-              ShaderMask(
-                shaderCallback: (bounds) => const LinearGradient(
-                  colors: [Color(0xFF4338CA), Color(0xFF7E22CE), Color(0xFFDB2777)],
-                ).createShader(bounds),
-                child: const Text(
-                  'TARANG69',
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -0.5,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ],
-          ),
-
-          // Right Actions (View switch + Hidden Simulator) - NO duplicate plan selector here!
-          Row(
-            children: [
-              // Simulator toggle button (ซ่อนไว้ตามคำขอ เปิดใช้ด้วย --dart-define=ENABLE_TIME_SIM=true)
-              if (_enableTimeSimulator)
-                IconButton(
-                  icon: Icon(
-                    showSimulator ? Icons.timer_rounded : Icons.timer_outlined,
-                    size: 20,
-                    color: showSimulator ? const Color(0xFF4F46E5) : const Color(0xFF64748B),
-                  ),
-                  tooltip: 'จำลองเวลา',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () {
-                    setState(() {
-                      showSimulator = !showSimulator;
-                    });
-                  },
-                ),
-              // View switch pill (เฉพาะไอคอน 📱 รายวัน / 📊 ตารางรวม ตามสไตล์มือถือ)
-              Container(
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE2E8F0),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                padding: const EdgeInsets.all(2),
-                child: Row(
-                  children: [
-                    InkWell(
-                      onTap: () => setState(() => isTableView = false),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: !isTableView ? Colors.white : Colors.transparent,
-                          borderRadius: BorderRadius.circular(8),
-                          boxShadow: !isTableView
-                              ? [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 2)]
-                              : null,
+      backgroundColor: p.bgPrimary,
+      body: SafeArea(
+        child: Column(
+          children: [
+            _buildHeaderBar(context, p, plan, activeFilterOpt, hasActiveFilter),
+            if (hasActiveFilter) _buildFilterBanner(p, activeFilterOpt),
+            Expanded(
+              child: RefreshIndicator(
+                color: p.accentBlue,
+                onRefresh: _onManualRefresh,
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1280),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 36),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (showSimulator) _buildSimulatorPanel(p),
+                            if (_needsExactAlarmPermission &&
+                                !_dismissedExactAlarmBanner)
+                              _buildExactAlarmCard(p),
+                            if (isWeeklyView)
+                              WeeklyView(
+                                scheduleService: widget.scheduleService,
+                                data: data!,
+                                filterValue: filterValue,
+                                onSelectDay: (dayKey) {
+                                  setState(() {
+                                    selectedDay = dayKey;
+                                    isWeeklyView = false;
+                                  });
+                                },
+                                onTapEntry: _openSubjectDetail,
+                                onJumpToday: _jumpToToday,
+                              )
+                            else
+                              _buildDailyWorkspace(
+                                context,
+                                p,
+                                weekInfo,
+                                plan,
+                                nowDate,
+                              ),
+                          ],
                         ),
-                        child: const Text('📱', style: TextStyle(fontSize: 13)),
                       ),
                     ),
-                    InkWell(
-                      onTap: () => setState(() => isTableView = true),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: isTableView ? Colors.white : Colors.transparent,
-                          borderRadius: BorderRadius.circular(8),
-                          boxShadow: isTableView
-                              ? [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 2)]
-                              : null,
-                        ),
-                        child: const Text('📊', style: TextStyle(fontSize: 13)),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDailyTimelineView(
-      DaySchedule? daySchedule, BellPlan? plan, bool isToday, CurrentPeriodStatus status) {
-    if (daySchedule == null) {
-      return const Center(child: Text('ไม่พบข้อมูลตารางเรียน'));
-    }
-
-    final simLabel = widget.scheduleService.simulatedLabel ?? 'ตามเวลาจริง';
-    final isSimulated = widget.scheduleService.simulatedHour != null;
-    final actualTodayKey = widget.scheduleService.getActualTodayThaiKey();
-
-    return RefreshIndicator(
-      color: const Color(0xFF4F46E5),
-      onRefresh: _onManualRefresh,
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.zero,
-        children: [
-          // 1. Day Selection Tabs (Pastel Colors matching DESIGN.md)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Row(
-              children: data!.dayOrder.map((dayKey) {
-                final isSelected = selectedDay == dayKey;
-                final isActualToday = dayKey == actualTodayKey;
-                return Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2.5),
-                    child: _buildDayTab(dayKey, isSelected, isActualToday),
-                  ),
-                );
-              }).toList(),
             ),
-          ),
+          ],
+        ),
+      ),
+    );
+  }
 
-          // 2. Time Simulator Panel (if toggled)
-          if (showSimulator)
-            Container(
-              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFEF3C7),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFFFDE68A)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildHeaderBar(
+    BuildContext context,
+    TarangPalette p,
+    BellPlan? plan,
+    FilterOption activeFilterOpt,
+    bool hasActiveFilter,
+  ) {
+    final effectiveToday = widget.scheduleService.getActualTodayThaiKey();
+    final isAtToday = effectiveToday != null && selectedDay == effectiveToday;
+    final meta = data?.meta ?? const ScheduleMeta();
+
+    return Container(
+      decoration: BoxDecoration(
+        color: p.headerBlurBg,
+        border: Border(bottom: BorderSide(color: p.borderHairline)),
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1280),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final w = constraints.maxWidth;
+              final isCompactFilter = w < 480;
+              final isDesktopRow = w >= 1024;
+              final isVeryNarrow = w < 420;
+
+              final brandGroup = Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          const Text('⚡ จำลองเวลา: ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                          Text(
-                            simLabel,
-                            style: TextStyle(
-                              color: isSimulated ? const Color(0xFFB45309) : const Color(0xFF047857),
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (isSimulated)
-                        InkWell(
-                          onTap: () => _setSimTime(null, null, 'ตามเวลาจริง'),
-                          child: const Text('รีเซ็ตเวลาจริง', style: TextStyle(fontSize: 11, color: Colors.blue, fontWeight: FontWeight.bold)),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
+                  _AppleCalendarLogo(p: p),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        _buildSimChip('เวลาจริง', null, null, !isSimulated),
-                        _buildSimChip('คาบ 1 (08:30)', 8, 30, simLabel == 'คาบ 1 (08:30)'),
-                        _buildSimChip('พักเบรก (10:05)', 10, 5, simLabel == 'พักเบรก (10:05)'),
-                        _buildSimChip('พักเที่ยง (12:00)', 12, 0, simLabel == 'พักเที่ยง (12:00)'),
-                        _buildSimChip('บ่าย (13:30)', 13, 30, simLabel == 'บ่าย (13:30)'),
-                        _buildSimChip('เลิกเรียน (16:30)', 16, 30, simLabel == 'เลิกเรียน (16:30)'),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                meta.appName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.3,
+                                  color: p.textPrimary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: p.accentRedTint,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                meta.classroom,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: p.accentRed,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          'เทอม ${meta.term} · ${meta.program}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: p.textSecondary,
+                            fontFeatures: tabularNumFeatures,
+                          ),
+                        ),
                       ],
                     ),
                   ),
                 ],
-              ),
-            ),
+              );
 
-          // 3. Live Countdown Status Banner
-          NowNextBanner(
-            currentSubject: status.subjectName,
-            timeRange: status.timeStr,
-            teacher: status.teacher,
-            nextSubject: status.nextSubject,
-            progressPercent: status.progressPercent,
-            remainingSeconds: status.remainingSeconds,
-            isWeekend: status.isWeekend,
-            isBeforeSchool: status.isBeforeSchool,
-            isAfterSchool: status.isAfterSchool,
-            code: status.code,
-            badge: status.badge,
-          ),
-
-          if (_needsExactAlarmPermission && !_dismissedExactAlarmBanner)
-            _buildExactAlarmCard(),
-
-          // 4. Timeline Header with Dedicated Plan Selector Chip
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 6),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      'วัน$selectedDay • Timeline',
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF334155)),
+              final quickActions = Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _HeaderPillButton(
+                    label: 'วันนี้',
+                    textColor: p.accentRed,
+                    backgroundColor:
+                        isAtToday ? p.accentRedTint : p.bgSecondary,
+                    borderColor:
+                        isAtToday ? Colors.transparent : p.borderHairline,
+                    onTap: _jumpToToday,
+                  ),
+                  const SizedBox(width: 6),
+                  _HeaderIconButton(
+                    icon: p.isDark
+                        ? Icons.light_mode_outlined
+                        : Icons.dark_mode_outlined,
+                    tooltip: p.isDark ? 'โหมดสว่าง' : 'โหมดมืด',
+                    onTap: () => widget.scheduleService
+                        .toggleTheme(Theme.of(context).brightness),
+                  ),
+                  if (_enableTimeSimulator) ...[
+                    const SizedBox(width: 6),
+                    _HeaderIconButton(
+                      icon: showSimulator
+                          ? Icons.timer_rounded
+                          : Icons.timer_outlined,
+                      tooltip: 'จำลองเวลา',
+                      active: showSimulator,
+                      onTap: () {
+                        setState(() {
+                          showSimulator = !showSimulator;
+                        });
+                      },
                     ),
-                    if (isToday) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFDCFCE7),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: const Color(0xFF86EFAC)),
-                        ),
-                        child: const Text(
-                          'วันนี้',
-                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF166534)),
-                        ),
-                      ),
-                    ],
+                  ],
+                ],
+              );
+
+              final segmentedControl = Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: p.bgTertiary,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: p.borderHairline, width: 0.5),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _SegmentButton(
+                      icon: Icons.view_agenda_outlined,
+                      label: 'รายวัน',
+                      isActive: !isWeeklyView,
+                      compact: isVeryNarrow,
+                      onTap: () => setState(() => isWeeklyView = false),
+                    ),
+                    _SegmentButton(
+                      icon: Icons.calendar_view_week_outlined,
+                      label: 'สัปดาห์',
+                      isActive: isWeeklyView,
+                      compact: isVeryNarrow,
+                      onTap: () => setState(() => isWeeklyView = true),
+                    ),
                   ],
                 ),
+              );
 
-                // Dedicated Plan Selector Button (ONLY here, removed from top-right)
-                InkWell(
-                  onTap: _openPlanSelector,
-                  borderRadius: BorderRadius.circular(10),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: const Color(0xFFC7D2FE)),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFF4F46E5).withValues(alpha: 0.08),
-                          blurRadius: 4,
-                          offset: const Offset(0, 1),
+              final filterActions = Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _HeaderPillButton(
+                    leadingIcon: Icons.notifications_none_rounded,
+                    label: plan?.shortName ?? 'แผน 1 ปกติ',
+                    trailingIcon: Icons.keyboard_arrow_down_rounded,
+                    compact: isVeryNarrow,
+                    onTap: _openPlanSelector,
+                  ),
+                  const SizedBox(width: 6),
+                  if (isCompactFilter)
+                    _HeaderIconButton(
+                      icon: Icons.filter_list_rounded,
+                      tooltip: 'กรองรายวิชา',
+                      active: hasActiveFilter,
+                      onTap: _openFilterSelector,
+                    )
+                  else
+                    _HeaderPillButton(
+                      leadingIcon: Icons.filter_list_rounded,
+                      label: activeFilterOpt.shortLabel,
+                      trailingIcon: Icons.keyboard_arrow_down_rounded,
+                      textColor: hasActiveFilter ? p.accentBlue : p.textPrimary,
+                      backgroundColor:
+                          hasActiveFilter ? p.accentBlueTint : p.bgSecondary,
+                      borderColor:
+                          hasActiveFilter ? p.accentBlue : p.borderHairline,
+                      onTap: _openFilterSelector,
+                    ),
+                ],
+              );
+
+              if (isDesktopRow) {
+                return Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                  child: Row(
+                    children: [
+                      Expanded(child: brandGroup),
+                      const SizedBox(width: 10),
+                      segmentedControl,
+                      const SizedBox(width: 10),
+                      Flexible(flex: 0, child: filterActions),
+                      const SizedBox(width: 8),
+                      quickActions,
+                    ],
+                  ),
+                );
+              }
+
+              return Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(child: brandGroup),
+                        const SizedBox(width: 8),
+                        quickActions,
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: segmentedControl,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerRight,
+                            child: filterActions,
+                          ),
                         ),
                       ],
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.notifications_active_outlined, size: 13, color: Color(0xFF4F46E5)),
-                        const SizedBox(width: 4),
-                        Text(
-                          plan?.shortName ?? 'แผน 1 ปกติ',
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF4338CA)),
-                        ),
-                        const SizedBox(width: 2),
-                        const Icon(Icons.arrow_drop_down_rounded, size: 16, color: Color(0xFF4338CA)),
-                      ],
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFilterBanner(TarangPalette p, FilterOption activeOpt) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1280),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: p.accentBlueTint,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: p.borderHairline),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'กำลังกรอง: ${activeOpt.label}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: p.accentBlue,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                InkWell(
+                  onTap: () => setState(() => filterValue = 'all'),
+                  borderRadius: BorderRadius.circular(6),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: Text(
+                      'ล้างตัวกรอง',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: p.accentBlue,
+                      ),
                     ),
                   ),
                 ),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
 
-          // 5. Timeline Cards List
-          ...daySchedule.items.asMap().entries.map((entry) {
-            final idx = entry.key;
-            final item = entry.value;
-            String timeStr = '';
-            if (plan != null) {
-              timeStr = widget.scheduleService.getItemTimeRange(item, plan).timeStr;
+  Widget _buildDailyWorkspace(
+    BuildContext context,
+    TarangPalette p,
+    WeekDatesInfo weekInfo,
+    BellPlan? plan,
+    DateTime nowDate,
+  ) {
+    final dayState = widget.scheduleService.computeDayState(selectedDay, nowDate);
+    final daySchedule = data!.schedule[selectedDay];
+    final dayMeta = weekInfo.days.cast<WeekDayInfo?>().firstWhere(
+          (d) => d?.key == selectedDay,
+          orElse: () => null,
+        );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildWeekStrip(p, weekInfo),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth < 768) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  NowNextBanner(
+                    dayState: dayState,
+                    daySchedule: daySchedule,
+                    selectedDayKey: selectedDay,
+                    onJumpToday: _jumpToToday,
+                  ),
+                  const SizedBox(height: 14),
+                  if (daySchedule != null)
+                    DailyTimeline(
+                      dayState: dayState,
+                      daySchedule: daySchedule,
+                      dayMeta: dayMeta,
+                      plan: plan,
+                      filterValue: filterValue,
+                      onPrevDay: _prevDay,
+                      onNextDay: _nextDay,
+                      onTapEntry: (entry) =>
+                          _openSubjectDetail(selectedDay, entry),
+                    ),
+                ],
+              );
             }
 
-            final isActive = isToday && idx == status.activePeriodIndex;
+            final sidebarWidth = constraints.maxWidth >= 1024 ? 340.0 : 310.0;
+            final gap = constraints.maxWidth >= 1024 ? 22.0 : 18.0;
 
-            return TimelineCard(
-              item: item,
-              timeStr: timeStr,
-              isActive: isActive,
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: sidebarWidth,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      NowNextBanner(
+                        dayState: dayState,
+                        daySchedule: daySchedule,
+                        selectedDayKey: selectedDay,
+                        onJumpToday: _jumpToToday,
+                      ),
+                      const SizedBox(height: 12),
+                      _buildSidebarProgressCard(p, dayState),
+                      const SizedBox(height: 12),
+                      _buildSidebarSpecialRoomsCard(p, dayState),
+                    ],
+                  ),
+                ),
+                SizedBox(width: gap),
+                Expanded(
+                  child: daySchedule != null
+                      ? DailyTimeline(
+                          dayState: dayState,
+                          daySchedule: daySchedule,
+                          dayMeta: dayMeta,
+                          plan: plan,
+                          filterValue: filterValue,
+                          onPrevDay: _prevDay,
+                          onNextDay: _nextDay,
+                          onTapEntry: (entry) =>
+                              _openSubjectDetail(selectedDay, entry),
+                        )
+                      : const Center(child: Text('ไม่พบข้อมูลตารางเรียน')),
+                ),
+              ],
             );
-          }),
-          const SizedBox(height: 30),
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildWeekStrip(TarangPalette p, WeekDatesInfo weekInfo) {
+    return Container(
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: p.bgSecondary,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: p.borderHairline),
+      ),
+      child: Row(
+        children: [
+          for (int i = 0; i < weekInfo.days.length; i++) ...[
+            if (i > 0) const SizedBox(width: 6),
+            Expanded(
+              child: _WeekDayButton(
+                dayInfo: weekInfo.days[i],
+                isSelected: weekInfo.days[i].key == selectedDay,
+                palette: p,
+                onTap: () {
+                  setState(() {
+                    selectedDay = weekInfo.days[i].key;
+                  });
+                },
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _buildExactAlarmCard() {
+  Widget _buildSidebarProgressCard(TarangPalette p, DayState dayState) {
+    final String countText;
+    final double barFraction;
+    if (dayState.dayRelation == DayRelation.today) {
+      countText =
+          '${dayState.completedPeriods} / ${dayState.totalPeriods} คาบ (${dayState.progressPct}%)';
+      barFraction = (dayState.progressPct / 100.0).clamp(0.0, 1.0);
+    } else if (dayState.dayRelation == DayRelation.pastDay) {
+      countText = 'เรียนครบ 8 / 8 คาบ';
+      barFraction = 1.0;
+    } else {
+      countText = '0 / 8 คาบ (ยังไม่เริ่ม)';
+      barFraction = 0.0;
+    }
+
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: p.bgSecondary,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: p.borderHairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'ความคืบหน้าวันนี้',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.3,
+              color: p.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'สถานะคาบเรียน',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: p.textPrimary,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  countText,
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: p.textPrimary,
+                    fontFeatures: tabularNumFeatures,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              value: barFraction,
+              minHeight: 4,
+              backgroundColor: p.borderHairline,
+              valueColor: AlwaysStoppedAnimation<Color>(p.accentBlue),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSidebarSpecialRoomsCard(TarangPalette p, DayState dayState) {
+    final specials =
+        dayState.items.where((entry) => entry.item.isSpecialRoom).toList();
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: p.bgSecondary,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: p.borderHairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'ห้องเรียนพิเศษวันนี้',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.3,
+              color: p.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (specials.isEmpty)
+            Text(
+              'วันนี้เรียนที่ห้องประจำตลอดวัน',
+              style: TextStyle(fontSize: 13, color: p.textSecondary),
+            )
+          else
+            Column(
+              children: [
+                for (int i = 0; i < specials.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 6),
+                  Material(
+                    color: p.bgPrimary,
+                    borderRadius: BorderRadius.circular(8),
+                    child: InkWell(
+                      onTap: () => _openSubjectDetail(selectedDay, specials[i]),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 6),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: p.borderHairline),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                specials[i].item.name ?? '',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: p.textPrimary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            SpecialRoomPill(
+                              label: specials[i].item.roomShort ??
+                                  specials[i].item.room ??
+                                  '',
+                              fontSize: 11.5,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildExactAlarmCard(TarangPalette p) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: const Color(0xFFFEF3C7),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFFDE68A)),
+        color: p.accentAmberBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.borderHairline),
       ),
       child: Row(
         children: [
-          const Icon(Icons.alarm_on_outlined, size: 18, color: Color(0xFFB45309)),
+          Icon(Icons.alarm_on_outlined, size: 18, color: p.accentAmber),
           const SizedBox(width: 8),
-          const Expanded(
+          Expanded(
             child: Text(
               'เปิดสิทธิ์ "การปลุกและการเตือน" เพื่อให้วิดเจ็ตนับถอยหลังสดได้แม่นยำ',
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF92400E)),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: p.accentAmber,
+              ),
             ),
           ),
           TextButton(
@@ -546,13 +962,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               minimumSize: Size.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
-            child: const Text(
+            child: Text(
               'ตั้งค่า',
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF4338CA)),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: p.accentBlue,
+              ),
             ),
           ),
           IconButton(
-            icon: const Icon(Icons.close_rounded, size: 16, color: Color(0xFF92400E)),
+            icon: Icon(Icons.close_rounded, size: 16, color: p.accentAmber),
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
             tooltip: 'ปิดแจ้งเตือน',
@@ -567,126 +987,441 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildDayTab(String dayKey, bool isSelected, bool isActualToday) {
-    Color activeBg;
-    Color activeBorder;
-    Color activeText;
-    String enSub;
+  Widget _buildSimulatorPanel(TarangPalette p) {
+    final simLabel = widget.scheduleService.simulatedLabel ?? 'ตามเวลาจริง';
+    final isSimulated = widget.scheduleService.simulatedHour != null;
 
-    switch (dayKey) {
-      case 'จันทร์':
-        activeBg = const Color(0xFFFEF08A);
-        activeBorder = const Color(0xFFFDE047);
-        activeText = const Color(0xFF854D0E);
-        enSub = 'Mon';
-        break;
-      case 'อังคาร':
-        activeBg = const Color(0xFFFBCFE8);
-        activeBorder = const Color(0xFFF9A8D4);
-        activeText = const Color(0xFF9D174D);
-        enSub = 'Tue';
-        break;
-      case 'พุธ':
-        activeBg = const Color(0xFFBBF7D0);
-        activeBorder = const Color(0xFF86EFAC);
-        activeText = const Color(0xFF166534);
-        enSub = 'Wed';
-        break;
-      case 'พฤหัสบดี':
-        activeBg = const Color(0xFFFED7AA);
-        activeBorder = const Color(0xFFFDBA74);
-        activeText = const Color(0xFF9A3412);
-        enSub = 'Thu';
-        break;
-      case 'ศุกร์':
-        activeBg = const Color(0xFFBAE6FD);
-        activeBorder = const Color(0xFF7DD3FC);
-        activeText = const Color(0xFF075985);
-        enSub = 'Fri';
-        break;
-      default:
-        activeBg = const Color(0xFFEEF2FF);
-        activeBorder = const Color(0xFFC7D2FE);
-        activeText = const Color(0xFF4338CA);
-        enSub = '';
-    }
-
-    return InkWell(
-      onTap: () {
-        setState(() {
-          selectedDay = dayKey;
-        });
-      },
-      borderRadius: BorderRadius.circular(16),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        decoration: BoxDecoration(
-          color: isSelected ? activeBg : Colors.white.withValues(alpha: 0.8),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isSelected ? activeBorder : const Color(0xFFE2E8F0),
-            width: isSelected ? 2.0 : 1.0,
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: p.accentAmberBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.borderHairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.schedule_rounded, size: 14, color: p.accentAmber),
+                  const SizedBox(width: 6),
+                  Text(
+                    'โหมดจำลองเวลา: $simLabel',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: p.accentAmber,
+                      fontFeatures: tabularNumFeatures,
+                    ),
+                  ),
+                ],
+              ),
+              if (isSimulated)
+                InkWell(
+                  onTap: () => _setSimTime(null, null, 'ตามเวลาจริง'),
+                  child: Text(
+                    'รีเซ็ตเวลาจริง',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: p.accentBlue,
+                    ),
+                  ),
+                ),
+            ],
           ),
-          boxShadow: isSelected
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _SimChip('เวลาจริง', !isSimulated, () => _setSimTime(null, null, 'ตามเวลาจริง')),
+                _SimChip('จันทร์ 08:30', simLabel == 'จันทร์ 08:30', () => _setSimTime(8, 30, 'จันทร์ 08:30', 'จันทร์')),
+                _SimChip('พักเบรก 10:05', simLabel == 'พักเบรก 10:05', () => _setSimTime(10, 5, 'พักเบรก 10:05', 'จันทร์')),
+                _SimChip('คอมฯ 11:00', simLabel == 'คอมฯ 11:00', () => _setSimTime(11, 0, 'คอมฯ 11:00', 'จันทร์')),
+                _SimChip('พักเที่ยง 12:15', simLabel == 'พักเที่ยง 12:15', () => _setSimTime(12, 15, 'พักเที่ยง 12:15', 'จันทร์')),
+                _SimChip('เลิกเรียน 16:30', simLabel == 'เลิกเรียน 16:30', () => _setSimTime(16, 30, 'เลิกเรียน 16:30', 'จันทร์')),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AppleCalendarLogo extends StatelessWidget {
+  final TarangPalette p;
+
+  const _AppleCalendarLogo({required this.p});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 32,
+      height: 32,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: p.borderHairline),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          Container(
+            height: 10,
+            width: double.infinity,
+            color: const Color(0xFFFF3B30),
+            alignment: Alignment.center,
+            child: const Text(
+              'M.6',
+              style: TextStyle(
+                fontSize: 6.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.4,
+                color: Colors.white,
+                height: 1.0,
+              ),
+            ),
+          ),
+          const Expanded(
+            child: Center(
+              child: Text(
+                '69',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.6,
+                  color: Color(0xFF1D1D1F),
+                  height: 1.0,
+                  fontFeatures: tabularNumFeatures,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HeaderPillButton extends StatelessWidget {
+  final IconData? leadingIcon;
+  final String label;
+  final IconData? trailingIcon;
+  final Color? textColor;
+  final Color? backgroundColor;
+  final Color? borderColor;
+  final bool compact;
+  final VoidCallback onTap;
+
+  const _HeaderPillButton({
+    this.leadingIcon,
+    required this.label,
+    this.trailingIcon,
+    this.textColor,
+    this.backgroundColor,
+    this.borderColor,
+    this.compact = false,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TarangPalette.of(context);
+    final fg = textColor ?? p.textPrimary;
+
+    return Material(
+      color: backgroundColor ?? p.bgSecondary,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 40),
+          padding: EdgeInsets.symmetric(horizontal: compact ? 7 : 11),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: borderColor ?? p.borderHairline),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (leadingIcon != null && !compact) ...[
+                Icon(leadingIcon, size: 15, color: fg),
+                const SizedBox(width: 5),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: compact ? 11.5 : 13,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
+                  ),
+                ),
+              ),
+              if (trailingIcon != null) ...[
+                const SizedBox(width: 2),
+                Icon(trailingIcon, size: 14, color: fg),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HeaderIconButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _HeaderIconButton({
+    required this.icon,
+    required this.tooltip,
+    this.active = false,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TarangPalette.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: active ? p.accentBlueTint : p.bgSecondary,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: active ? p.accentBlue : p.borderHairline,
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              icon,
+              size: 18,
+              color: active ? p.accentBlue : p.textPrimary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SegmentButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool isActive;
+  final bool compact;
+  final VoidCallback onTap;
+
+  const _SegmentButton({
+    required this.icon,
+    required this.label,
+    required this.isActive,
+    this.compact = false,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TarangPalette.of(context);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(7.5),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 34),
+        padding: EdgeInsets.symmetric(horizontal: compact ? 7 : 11),
+        decoration: BoxDecoration(
+          color: isActive ? p.bgElevated : Colors.transparent,
+          borderRadius: BorderRadius.circular(7.5),
+          boxShadow: isActive
               ? [
                   BoxShadow(
-                    color: activeBorder.withValues(alpha: 0.35),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
+                    color: Colors.black.withValues(alpha: p.isDark ? 0.35 : 0.08),
+                    blurRadius: 2,
+                    offset: const Offset(0, 1),
                   ),
                 ]
               : null,
         ),
-        child: Column(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
+            Icon(
+              icon,
+              size: compact ? 14 : 15,
+              color: isActive ? p.textPrimary : p.textSecondary,
+            ),
+            const SizedBox(width: 4),
             Text(
-              dayKey == 'พฤหัสบดี' ? 'พฤหัส' : dayKey,
+              label,
               style: TextStyle(
-                fontSize: 12,
-                fontWeight: isSelected ? FontWeight.w900 : FontWeight.w600,
-                color: isSelected ? activeText : const Color(0xFF475569),
+                fontSize: compact ? 11.5 : 12.5,
+                fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
+                color: isActive ? p.textPrimary : p.textSecondary,
               ),
             ),
-            const SizedBox(height: 1),
-            Text(
-              enSub,
-              style: TextStyle(
-                fontSize: 9,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                color: isSelected ? activeText.withValues(alpha: 0.8) : const Color(0xFF94A3B8),
-              ),
-            ),
-            if (isActualToday) ...[
-              const SizedBox(height: 2),
-              Container(
-                width: 4,
-                height: 4,
-                decoration: const BoxDecoration(
-                  color: Color(0xFF16A34A),
-                  shape: BoxShape.circle,
-                ),
-              ),
-            ],
           ],
         ),
       ),
     );
   }
+}
 
-  Widget _buildSimChip(String label, int? h, int? m, bool isSelected) {
+class _WeekDayButton extends StatelessWidget {
+  final WeekDayInfo dayInfo;
+  final bool isSelected;
+  final TarangPalette palette;
+  final VoidCallback onTap;
+
+  const _WeekDayButton({
+    required this.dayInfo,
+    required this.isSelected,
+    required this.palette,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final isToday = dayInfo.isToday;
+
+    final Color labelColor;
+    if (isToday) {
+      labelColor = p.accentRed;
+    } else if (isSelected) {
+      labelColor = p.textPrimary;
+    } else {
+      labelColor = p.textSecondary;
+    }
+
+    final Color numBgColor;
+    final Color numTextColor;
+    if (isToday && isSelected) {
+      numBgColor = p.accentRed;
+      numTextColor = Colors.white;
+    } else if (isSelected && !isToday) {
+      numBgColor = p.textPrimary;
+      numTextColor = p.bgPrimary;
+    } else if (isToday) {
+      numBgColor = Colors.transparent;
+      numTextColor = p.accentRed;
+    } else {
+      numBgColor = Colors.transparent;
+      numTextColor = p.textPrimary;
+    }
+
+    return Material(
+      color: isSelected ? p.bgElevated : Colors.transparent,
+      borderRadius: BorderRadius.circular(11),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(11),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 58),
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(11),
+            boxShadow: isSelected
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: p.isDark ? 0.35 : 0.07),
+                      blurRadius: 2,
+                      offset: const Offset(0, 1),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                dayInfo.shortTh,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight:
+                      (isToday || isSelected) ? FontWeight.w600 : FontWeight.w500,
+                  color: labelColor,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: numBgColor,
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  '${dayInfo.dateNum}',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: numTextColor,
+                    fontFeatures: tabularNumFeatures,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Container(
+                width: 4,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: (isToday && !isSelected)
+                      ? p.accentRed
+                      : Colors.transparent,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SimChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _SimChip(this.label, this.selected, this.onTap);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TarangPalette.of(context);
     return Padding(
       padding: const EdgeInsets.only(right: 6),
       child: InkWell(
-        onTap: () => _setSimTime(h, m, label),
-        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
-            color: isSelected ? const Color(0xFF4F46E5) : Colors.white,
-            borderRadius: BorderRadius.circular(10),
+            color: selected ? p.accentBlue : p.bgPrimary,
+            borderRadius: BorderRadius.circular(8),
             border: Border.all(
-              color: isSelected ? const Color(0xFF4F46E5) : const Color(0xFFE2E8F0),
+              color: selected ? p.accentBlue : p.borderHairline,
             ),
           ),
           child: Text(
@@ -694,72 +1429,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w600,
-              color: isSelected ? Colors.white : const Color(0xFF475569),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildWeeklyTableView() {
-    return SingleChildScrollView(
-      scrollDirection: Axis.vertical,
-      padding: const EdgeInsets.all(16),
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFE2E8F0)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: DataTable(
-              headingRowColor: WidgetStateProperty.all(const Color(0xFFEEF2FF)),
-              columns: const [
-                DataColumn(label: Text('วัน', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF312E81)))),
-                DataColumn(label: Text('คาบ 1', style: TextStyle(fontWeight: FontWeight.bold))),
-                DataColumn(label: Text('คาบ 2', style: TextStyle(fontWeight: FontWeight.bold))),
-                DataColumn(label: Text('คาบ 3', style: TextStyle(fontWeight: FontWeight.bold))),
-                DataColumn(label: Text('คาบ 4', style: TextStyle(fontWeight: FontWeight.bold))),
-                DataColumn(label: Text('คาบ 5', style: TextStyle(fontWeight: FontWeight.bold))),
-                DataColumn(label: Text('คาบ 6', style: TextStyle(fontWeight: FontWeight.bold))),
-                DataColumn(label: Text('คาบ 7', style: TextStyle(fontWeight: FontWeight.bold))),
-                DataColumn(label: Text('คาบ 8', style: TextStyle(fontWeight: FontWeight.bold))),
-              ],
-              rows: data!.dayOrder.map((day) {
-                final daySched = data!.schedule[day];
-                final slots = List<PeriodItem?>.filled(8, null);
-                for (final item in daySched?.items ?? const <PeriodItem>[]) {
-                  if (item.type == 'break') continue;
-                  final range = ScheduleService.parsePeriodRange(item.period);
-                  if (range == null) continue;
-                  for (int p = range.$1; p <= range.$2; p++) {
-                    if (p >= 1 && p <= 8) slots[p - 1] = item;
-                  }
-                }
-
-                return DataRow(
-                  cells: [
-                    DataCell(Text(day, style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF334155)))),
-                    ...slots.map((sub) {
-                      if (sub == null) return const DataCell(Text('-'));
-                      return DataCell(
-                        Text(sub.name ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-                      );
-                    }),
-                  ],
-                );
-              }).toList(),
+              color: selected ? Colors.white : p.textPrimary,
+              fontFeatures: tabularNumFeatures,
             ),
           ),
         ),
