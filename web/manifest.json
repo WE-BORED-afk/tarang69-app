@@ -3,9 +3,9 @@
     "short_name": "TARANG69",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#F8FAFC",
-    "theme_color": "#4F46E5",
-    "description": "ตารางเรียนอัจฉริยะ ม.6/9 พร้อมตัวนับถอยหลังเรียลไทม์",
+    "background_color": "#FFFFFF",
+    "theme_color": "#FFFFFF",
+    "description": "ตารางเรียน ม.6/9 สไตล์ Apple Calendar พร้อมตัวนับถอยหลังเรียลไทม์",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

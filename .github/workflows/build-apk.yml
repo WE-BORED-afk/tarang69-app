@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -57,6 +57,14 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > android/app/upload-keystore.jks
           test -s android/app/upload-keystore.jks
 
+      - name: Compute v2 Release Version
+        id: version
+        run: |
+          PATCH=$((GITHUB_RUN_NUMBER - 26))
+          if [ "$PATCH" -lt 0 ]; then PATCH=0; fi
+          echo "name=2.0.${PATCH}" >> "$GITHUB_OUTPUT"
+          echo "code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
       - name: Build Release APK
         env:
           KEYSTORE_PATH: upload-keystore.jks
@@ -64,8 +72,17 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          flutter build apk --release --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }}
-          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/tarang69-v1.0.${{ github.run_number }}.apk
+          for attempt in 1 2 3; do
+            if flutter build apk --release --build-name=${{ steps.version.outputs.name }} --build-number=${{ steps.version.outputs.code }}; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Build attempt $attempt failed; retrying in 15s..."
+            sleep 15
+          done
+          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/tarang69-v${{ steps.version.outputs.name }}.apk
 
       - name: Run Android Kotlin Unit Tests
         run: |
@@ -77,21 +94,23 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tarang69-app-release
-          path: build/app/outputs/flutter-apk/tarang69-v1.0.${{ github.run_number }}.apk
+          path: build/app/outputs/flutter-apk/tarang69-v${{ steps.version.outputs.name }}.apk
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: TARANG69 Android APK - v1.0.${{ github.run_number }}
+          tag_name: v${{ steps.version.outputs.name }}
+          name: TARANG69 Android APK - v${{ steps.version.outputs.name }}
           body: |
-            🎉 **TARANG69 Android APK - v1.0.${{ github.run_number }}**
-            
-            - ดาวน์โหลดไฟล์ `tarang69-v1.0.${{ github.run_number }}.apk` หรือ `app-release.apk` ด้านล่างไปติดตั้งบนมือถือได้ทันที
-            - เมื่อติดตั้งแล้ว สามารถกดค้างที่หน้าจอ Home เพื่อเพิ่ม Widget "TARANG69" ได้เลยครับ
+            **TARANG69 Android APK - v${{ steps.version.outputs.name }}**
+
+            - ดีไซน์ใหม่สไตล์ Apple Calendar (v2 HIG) รองรับทั้ง Light Mode และ Dark Mode อัตโนมัติ
+            - แยกสีวิชา 11 หมวดหมู่ มุมมองรายวันแบบ proportional timeline และมุมมองสัปดาห์แบบ responsive
+            - อัปเดตไอคอนแอป Adaptive v2 และ Redesign Android Home Screen Widget ให้รองรับ Light/Dark พร้อมแถบสีหมวดวิชาด้านซ้าย
+            - ดาวน์โหลดไฟล์ `tarang69-v${{ steps.version.outputs.name }}.apk` หรือ `app-release.apk` ด้านล่างไปติดตั้งบนมือถือได้ทันที (เมื่อติดตั้งแล้วกดค้างที่หน้าจอ Home เพื่อเพิ่ม Widget "ตารางเรียน ม.6/9" ได้เลย)
           files: |
-            build/app/outputs/flutter-apk/tarang69-v1.0.${{ github.run_number }}.apk
+            build/app/outputs/flutter-apk/tarang69-v${{ steps.version.outputs.name }}.apk
             build/app/outputs/flutter-apk/app-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -25,10 +25,10 @@ These tools are installed **globally** on the workstation (not vendored into thi
 
 ### 4. Android Testing & Deployment (`android-cli-plugin` — Global Plugin)
 - **`android-device-hub`** / **`android-cli`**: Mirror, inspect UI, or verify behavior on a connected Android device/emulator (see [scripts/deploy_a51.ps1](./scripts/deploy_a51.ps1) for Samsung Galaxy A51 deployment).
-- Note: The Home Screen Widget uses native Android XML/Kotlin (`widget_layout.xml`, `Tarang69WidgetProvider.kt`), not Jetpack Compose.
+- Note: The Home Screen Widget uses native Android XML/Kotlin (`widget_layout.xml`, `Tarang69WidgetProvider.kt`), not Jetpack Compose, and `widget_layout.xml` must use only `@RemoteView`-allowed tags (`LinearLayout`, `ImageView`, `TextView`, `Chronometer` — never `<View>`).
 
 ### 5. UI / UX Polish (`ui-ux-pro-max` — Global Skill)
-- **`ui-ux-pro-max`**: Use when designing new screens, refining color contrast, typography, or mobile UI patterns. Query with `--stack flutter` and keep outputs aligned with this app's minimal UI rules (no room badges, clean icon-first header) and `ponytail` simplicity.
+- **`ui-ux-pro-max`**: Use when designing new screens, refining color contrast, typography, or mobile UI patterns. Query with `--stack flutter` and keep outputs aligned with TARANG69 v2 Apple Calendar (HIG) design rules (`TarangPalette` Light/Dark tokens, 11 subject categories, `tabular-nums` timing labels, zero emojis in UI chrome/widget, `SpecialRoomPill` on special rooms) and `ponytail` simplicity.
 
 ## Project Guardrails
 - **Release safety:** `.github/workflows/build-apk.yml` triggers a release build on pushes to `main` (ignoring only `scripts/**`, `**.md`, `.gitignore`). Do not commit non-`.md` agent/skill bundles into the repo, and always confirm with the user before triggering or publishing a release.
